@@ -1,0 +1,100 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+model User {
+  id              String           @id @default(uuid())
+  email           String           @unique
+  password        String
+  name            String
+  role            Role             @default(USER)
+  isActive        Boolean          @default(true)
+  createdAt       DateTime         @default(now())
+  updatedAt       DateTime         @updatedAt
+  biometricRecords BiometricRecord[]
+  devices         Device[]
+
+  @@map("users")
+}
+
+model Device {
+  id          String   @id @default(uuid())
+  deviceId    String   @unique
+  name        String?
+  userId      String
+  user        User     @relation(fields: [userId], references: [id])
+  isActive    Boolean  @default(true)
+  lastSeenAt  DateTime?
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+  biometricRecords BiometricRecord[]
+
+  @@map("devices")
+}
+
+model BiometricRecord {
+  id              String          @id @default(uuid())
+  userId          String
+  user            User            @relation(fields: [userId], references: [id])
+  deviceId        String
+  device          Device          @relation(fields: [deviceId], references: [id])
+  biometricType   BiometricType
+  templateHash    String
+  rawPayload      Json
+  status          RecordStatus    @default(PENDING)
+  pubsubMessageId String?
+  ackMessageId    String?
+  errorMessage    String?
+  capturedAt      DateTime
+  processedAt     DateTime?
+  createdAt       DateTime        @default(now())
+  updatedAt       DateTime        @updatedAt
+
+  @@index([userId])
+  @@index([deviceId])
+  @@index([status])
+  @@index([createdAt])
+  @@map("biometric_records")
+}
+
+model AuditLog {
+  id         String   @id @default(uuid())
+  action     String
+  entityId   String?
+  entityType String?
+  userId     String?
+  metadata   Json?
+  ipAddress  String?
+  createdAt  DateTime @default(now())
+
+  @@index([entityId])
+  @@index([userId])
+  @@map("audit_logs")
+}
+
+enum Role {
+  ADMIN
+  USER
+  DEVICE
+}
+
+enum BiometricType {
+  FINGERPRINT
+  FACE
+  IRIS
+  PALM
+  VOICE
+}
+
+enum RecordStatus {
+  PENDING
+  PROCESSING
+  SAVED
+  FAILED
+  DUPLICATE
+}

@@ -1,0 +1,106 @@
+version: '3.9'
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: essl-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-essl}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-essl_secret}
+      POSTGRES_DB: ${POSTGRES_DB:-essl_biometric}
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    ports:
+      - "5433:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-essl} -d ${POSTGRES_DB:-essl_biometric}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - essl-network
+
+  migrate:
+    image: node:20-alpine
+    container_name: essl-migrate
+    working_dir: /app
+    command: sh -c "apk add --no-cache openssl && npm install && npx prisma generate && npx prisma db push --accept-data-loss && node prisma/seed.js"
+    environment:
+      DATABASE_URL: postgresql://${POSTGRES_USER:-essl}:${POSTGRES_PASSWORD:-essl_secret}@postgres:5432/${POSTGRES_DB:-essl_biometric}
+    volumes:
+      - .:/app
+    depends_on:
+      postgres:
+        condition: service_healthy
+    networks:
+      - essl-network
+    restart: "no"
+
+  server:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: essl-server
+    restart: unless-stopped
+    environment:
+      NODE_ENV: ${NODE_ENV:-production}
+      PORT: 3000
+      DATABASE_URL: postgresql://${POSTGRES_USER:-essl}:${POSTGRES_PASSWORD:-essl_secret}@postgres:5432/${POSTGRES_DB:-essl_biometric}
+      JWT_SECRET: ${JWT_SECRET}
+      JWT_REFRESH_SECRET: ${JWT_REFRESH_SECRET}
+      JWT_EXPIRES_IN: ${JWT_EXPIRES_IN:-24h}
+      JWT_REFRESH_EXPIRES_IN: ${JWT_REFRESH_EXPIRES_IN:-7d}
+      GCP_PROJECT_ID: ${GCP_PROJECT_ID}
+      GCP_KEY_FILE_PATH: /app/secrets/gcp-service-account.json
+      PUBSUB_INGEST_TOPIC: ${PUBSUB_INGEST_TOPIC:-biometric-ingest}
+      PUBSUB_ACK_TOPIC: ${PUBSUB_ACK_TOPIC:-biometric-ack}
+      PUBSUB_INGEST_SUBSCRIPTION: ${PUBSUB_INGEST_SUBSCRIPTION:-biometric-ingest-sub}
+      PUBSUB_MAX_MESSAGES: ${PUBSUB_MAX_MESSAGES:-10}
+      LOG_LEVEL: ${LOG_LEVEL:-info}
+    volumes:
+      - ./secrets:/app/secrets:ro
+      - server_logs:/app/logs
+    ports:
+      - "${PORT:-3000}:3000"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+    networks:
+      - essl-network
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://localhost:3000/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 20s
+
+  prisma-studio:
+    image: node:20-alpine
+    container_name: essl-prisma-studio
+    working_dir: /app
+    command: sh -c "apk add --no-cache openssl && npm install && npx prisma generate && npx prisma studio --port 5555 --browser none"
+    environment:
+      DATABASE_URL: postgresql://${POSTGRES_USER:-essl}:${POSTGRES_PASSWORD:-essl_secret}@postgres:5432/${POSTGRES_DB:-essl_biometric}
+    volumes:
+      - .:/app
+    ports:
+      - "5556:5555"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+    networks:
+      - essl-network
+    restart: unless-stopped
+
+volumes:
+  postgres_data:
+  server_logs:
+
+networks:
+  essl-network:
+    driver: bridge
